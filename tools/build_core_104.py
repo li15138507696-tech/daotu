@@ -1,8 +1,8 @@
-"""Offline build for the core-linked 10.4 variant.
+"""Offline build for the 宗门更新 adaptation.
 
-Compiles variants/core-10.4 against the exact nested guzhenren jar inside the
-user-supplied 10.4 wrapper plus the local NeoForge 1.21.1 platform, then packages
-build/libs/daotu-<version>.jar. Never starts Minecraft.
+Compiles src/main/java against the supplied 宗门更新 wrapper and its nested guzhenren jar
+plus the local NeoForge 1.21.1 platform, then packages
+build/libs/道途-<version>.jar. Never starts Minecraft.
 """
 from __future__ import annotations
 
@@ -18,13 +18,17 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANT = ROOT / "variants" / "core-10.4"
+VARIANT = ROOT
 PRODUCT_NAME = "道途"
-DEFAULT_BASE = Path(r"D:\daima\mcmod\蛊真人本体\guzhenrn蛊真人模组本体10.4.jar")
+DEFAULT_BASE = Path(r"D:\daima\mcmod\蛊真人本体\大爱仙尊-（宗门更新）.jar")
 DEFAULT_MC = Path(r"D:\game\mcmod\1\.minecraft")
 DEFAULT_JDK = Path(r"C:\Users\ADMIN\.jdks\temurin-21")
+# Target profile: 宗门更新. Keep INNER_ENTRY and EXPECTED_INNER_SHA256 aligned
+# with the audit profile in audit_core_104.py. --base changes only the input
+# path; it does not relax the pinned compatibility check.
 INNER_ENTRY = "META-INF/jarjar/guzhenren-0.1-neoforge-1.21.1.jar"
-EXPECTED_INNER_SHA256 = "B6D314D3810B8BC5FCFDBC4F588DB8721F0EFDFC14D27A0A06D88143A01FE2BC"
+EXPECTED_OUTER_SHA256 = "191B4821A9516A43C98D4A6EE26C03E5B0342CAA390CF8CE51FA64C5AB6A3266"
+EXPECTED_INNER_SHA256 = "005FE6FC4F89C8ECC9F51BC805D4868112B9472750F1E381067EE6ACC5714E72"
 NEOFORGE = "21.1.249"
 
 
@@ -52,14 +56,16 @@ def read_version() -> str:
 
 def extract_core(base: Path) -> tuple[Path, str, str]:
     outer_sha = sha256(base)
+    if outer_sha != EXPECTED_OUTER_SHA256:
+        raise SystemExit(f"wrapper differs from the audited 宗门更新 build: {outer_sha}")
     with zipfile.ZipFile(base) as z:
         if INNER_ENTRY not in z.namelist():
             raise SystemExit(f"{base} has no nested {INNER_ENTRY}")
         data = z.read(INNER_ENTRY)
     inner_sha = hashlib.sha256(data).hexdigest().upper()
     if inner_sha != EXPECTED_INNER_SHA256:
-        raise SystemExit(f"nested guzhenren jar differs from the audited 10.4 build: {inner_sha}")
-    out = ROOT / "build" / "core-10.4" / "guzhenren-core.jar"
+        raise SystemExit(f"nested guzhenren jar differs from the audited 宗门更新 build: {inner_sha}")
+    out = ROOT / "build" / "core-sect" / "guzhenren-core.jar"
     out.parent.mkdir(parents=True, exist_ok=True)
     if not out.is_file() or sha256(out) != inner_sha:
         out.write_bytes(data)
@@ -109,20 +115,23 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.base.is_file():
-        raise SystemExit(f"missing 10.4 base jar: {args.base}")
+        raise SystemExit(f"missing 宗门更新 base jar: {args.base}")
     version = read_version()
     core, outer_sha, inner_sha = extract_core(args.base)
     cp, platform = platform_classpath(args.minecraft_dir)
-    cp.append(str(core))
+    cp.extend((str(core), str(args.base.resolve())))
 
-    sources = sorted((VARIANT / "src/main/java").rglob("*.java"))
+    sources = sorted((ROOT / "src/main/java").rglob("*.java"))
     if not sources:
-        raise SystemExit("no variant sources found")
-    out = ROOT / "build" / "classes-core-10.4"
-    shutil.rmtree(out, ignore_errors=True)
+        raise SystemExit("no sources found")
+    out = ROOT / "build" / "classes-core-sect"
+    if out.resolve() != out:
+        raise SystemExit(f"unexpected class output path: {out.resolve()}")
+    if out.exists():
+        shutil.rmtree(out)
     out.mkdir(parents=True)
     q = lambda value: '"' + str(value).replace("\\", "/") + '"'
-    argfile = ROOT / "build" / "core-104.args"
+    argfile = ROOT / "build" / "core-sect.args"
     argfile.write_text(
         "\n".join(
             ["-source", "21", "-target", "21", "-encoding", "UTF-8", "-proc:none", "-d", q(out), "-cp", q(";".join(cp))]
@@ -132,7 +141,7 @@ def main() -> int:
     )
     javac = args.jdk / "bin/javac.exe"
     compiled = subprocess.run([str(javac), "@" + str(argfile)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    (ROOT / "build" / "javac-core-104.log").write_text(compiled.stdout + compiled.stderr, encoding="utf-8")
+    (ROOT / "build" / "javac-core-sect.log").write_text(compiled.stdout + compiled.stderr, encoding="utf-8")
     if compiled.returncode:
         raise SystemExit(compiled.stdout + compiled.stderr[-8000:])
 
@@ -203,9 +212,9 @@ def main() -> int:
         "baseSha256": outer_sha,
         "coreJarSha256": inner_sha,
         "platform": platform,
-        "evidence": "Offline compilation/package checks; runtime verification recorded in build/runtime-core-104.json.",
+        "evidence": "Offline compilation/package checks.",
     }
-    (ROOT / "build" / "report-core-104.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (ROOT / "build" / "report-core-sect.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"PASS {len(sources)} sources, {len(classes)} classes, {len(mixin_cfg['mixins'])} mixins, {platform}")
     print(jar)
     print("SHA256 " + report["sha256"])

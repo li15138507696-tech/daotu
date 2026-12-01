@@ -41,7 +41,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *   ├────────────────────────────────────────┤
  *   │ 已获属性 / 特殊增益 / 抽选历史（滚动）     │  列表区
  *   ├────────────────────────────────────────┤
- *   │ 击杀·游历·修炼皆积历练  [自动弹窗◉] Esc 关闭 │  页脚
+ *   │ 击杀·游历·修炼皆积历练  [自动弹窗◉] M 关闭 │  页脚
  *   └────────────────────────────────────────┘
  * </pre>
  *
@@ -110,6 +110,13 @@ public class DaotuViewScreen extends Screen {
     private DaotuTrial.Snapshot trial = DaotuTrial.Snapshot.empty();
     private double pool;
     private double threshold;
+    private boolean chroniclePage;
+    private List<String> chronicleRows = List.of("点击纪事读取");
+
+    public void applyChronicle(List<String> rows) {
+        chronicleRows = List.copyOf(rows);
+        if (chroniclePage) layout();
+    }
     private int draws;
     private int runId;
     private double zhuanshu;
@@ -235,25 +242,20 @@ public class DaotuViewScreen extends Screen {
 
         int titleH = 20;
         int poolH = hasOffer() ? 30 : 34;
-        int offerH = hasOffer() ? Math.min(5, offer.size()) * OFFER_ROW_H + 15 : 0;
         int footH = 20;
+        int offerCount = hasOffer() ? Math.min(5, offer.size()) : 0;
+        int offerRowHeight = OFFER_ROW_H;
+        if (offerCount > 0) {
+            int available = height - 16 - titleH - poolH - footH - ROW_H * 2 - 15;
+            offerRowHeight = Mth.clamp(available / offerCount, 12, OFFER_ROW_H);
+        }
+        int offerH = offerCount > 0 ? offerCount * offerRowHeight + 15 : 0;
         int chrome = titleH + poolH + offerH + footH;
 
         // 可用高度不足时，先压缩候选行高，再压缩列表。
         // 若死守「列表至少 2 行」，427x240 这种极小屏 + 5 个候选会让面板戳出底边。
         int avail = height - chrome - 16;
         int listH = Math.min(LIST_H, avail);
-        if (listH < ROW_H * 2) {
-            // 列表实在放不下 2 行：把候选行高从 22 压到 18，腾出空间
-            int deficit = ROW_H * 2 - listH;
-            int compress = Math.min(deficit, offerH > 0 ? (offerH / 4) : 0);
-            if (compress > 0) {
-                offerH -= compress;
-                chrome -= compress;
-                avail = height - chrome - 16;
-                listH = Math.min(LIST_H, avail);
-            }
-        }
         listH = Math.max(ROW_H, listH); // 最少留 1 行，绝不 0 或负
         int total = chrome + listH;
 
@@ -274,14 +276,14 @@ public class DaotuViewScreen extends Screen {
             int n = Math.min(5, offer.size());
             for (int i = 0; i < n; i++) {
                 offerHit.add(new int[] { panelLeft + 6, oy, panelRight - 6,
-                        oy + OFFER_ROW_H, i });
-                oy += OFFER_ROW_H;
+                        oy + offerRowHeight, i });
+                oy += offerRowHeight;
             }
         }
 
-        // 页脚右组：「主修」按钮 + 「自动弹窗」开关 + 「Esc 关闭」（都右对齐）
+        // 页脚右组：「主修」按钮 + 「自动弹窗」开关 + 「M 关闭」（都右对齐）
         // 顺序从右往左排：关闭提示在最右，开关挨着它，主修按钮在最左。
-        int closeW = font.width("Esc 关闭");
+        int closeW = font.width("M 关闭");
         int closeX = panelRight - 10 - closeW;
         toggleX1 = closeX - 10;
         toggleX0 = toggleX1 - toggleWidth();
@@ -365,7 +367,7 @@ public class DaotuViewScreen extends Screen {
 
     /** 开关上的文字：带状态，免得只靠滑块位置看不懂开还是关。 */
     private String toggleLabel() {
-        return "自动弹窗已停用";
+        return "自动弹窗 " + (autoPrompt ? "开" : "关");
     }
 
     /** 「自动弹窗」开关宽度：左内边距 + 文字 + 间隙 + 轨道 + 右内边距。 */
@@ -413,6 +415,16 @@ public class DaotuViewScreen extends Screen {
     private List<Row> buildRows() {
         List<Row> rows = new ArrayList<>();
 
+        if (chroniclePage) {
+            rows.add(Row.header("纪事 · 只读快照（切回重开可刷新）"));
+            for (String line : chronicleRows) rows.add(Row.kv(fit(line, panelW - 30), ""));
+            return rows;
+        }
+        rows.add(Row.header("成长概览"));
+        rows.add(Row.kv("本世抽选", draws + " / " + (drawCap == Integer.MAX_VALUE ? "无固定上限" : drawCap)));
+        rows.add(Row.kv("特殊奖励", "距第 " + ((draws / 10 + 1) * 10) + " 抽还需 " + (10 - draws % 10) + " 抽"));
+        if (mainDao.isEmpty()) rows.add(Row.kv("主修未定", "道痕和熟练度候选需先选择主修"));
+
         // ---- 道途试炼 ----
         rows.add(Row.header("道途试炼 · 每五次锁定抽选"));
         DaotuTrial.Type currentTrial = DaotuTrial.Type.byId(trial.type());
@@ -434,7 +446,7 @@ public class DaotuViewScreen extends Screen {
             rows.add(Row.kv("  下一试炼", "第 " + trial.nextMilestone() + " 抽后解锁"));
         }
         // ---- 已获属性 ----
-        rows.add(Row.header("已获属性 · 独立保存"));
+        rows.add(Row.header("已获属性 · 转世清空"));
         if (attrs.isEmpty()) {
             rows.add(Row.kv("  尚无", "抽选后在此显示"));
         } else {
@@ -442,25 +454,26 @@ public class DaotuViewScreen extends Screen {
             list.sort((a, b) -> Double.compare(Math.abs(b.getValue()),
                     Math.abs(a.getValue())));
             for (Map.Entry<String, Double> e : list) {
-                rows.add(Row.attr(attrLabel(e.getKey()),
-                        attrValueText(e.getKey(), e.getValue())));
+                double cap = net.guzhenren.daotu.DaotuRunAttributes.capOf(e.getKey());
+                String value = attrValueText(e.getKey(), e.getValue());
+                rows.add(Row.kv(attrLabel(e.getKey()), cap > 0 ? value + " / " + attrValueText(e.getKey(), cap) : value));
             }
         }
 
         // ---- 特殊增益 ----
-        rows.add(Row.header("旧版特殊增益 · 通用版暂停"));
+        rows.add(Row.header("特殊增益 · 整局常驻"));
         if (buffs.isEmpty()) {
-            rows.add(Row.kv("  尚无", "旧数据保留"));
+            rows.add(Row.kv("  尚无", "每 10 抽一次"));
         } else {
             for (String b : buffs) {
-                rows.add(Row.kv("  ◆ " + buffName(b), "已暂停"));
+                rows.add(Row.kv("  ◆ " + buffName(b), "常驻"));
             }
         }
 
         // ---- 抽选历史 ----
         rows.add(Row.header("抽选历史 · 已锁定不可改"));
         if (history.isEmpty()) {
-            rows.add(Row.kv("  尚无", "攒满历练后输入 /daotu"));
+            rows.add(Row.kv("  尚无", "攒满历练后弹出选择"));
         } else {
             // 最新的在上面
             for (int i = history.size() - 1; i >= 0; i--) {
@@ -571,7 +584,7 @@ public class DaotuViewScreen extends Screen {
         chip(g, panelLeft + 8, titleY0 + 6, zhuanText(zhuanshu), C_ACCENT);
 
         // 右侧：第几世 · 几抽
-        String right = "独立成长 · " + draws + " 抽";
+        String right = chroniclePage ? "返回成长" : "纪事";
         g.drawString(font, right, panelRight - 8 - font.width(right),
                 titleY0 + 6, C_DIM, true);
 
@@ -662,7 +675,7 @@ public class DaotuViewScreen extends Screen {
                 g.fill(h[0], y1 - 2, h[2], y1 - 1, C_OFFER_EDGE);
             }
 
-            int ty = y0 + (OFFER_ROW_H - 1 - FONT_H) / 2;
+            int ty = y0 + (y1 - y0 - 1 - FONT_H) / 2;
 
             // 序号徽标
             String num = String.valueOf(idx + 1);
@@ -815,7 +828,7 @@ public class DaotuViewScreen extends Screen {
 
     private void drawFooter(GuiGraphics g, int mouseX, int mouseY) {
         int y = listBottom + 5;
-        String left = hasOffer() ? "选定即锁定 · 不可更改" : "击杀 · 游历 · 在线积历练";
+        String left = hasOffer() ? "选定即锁定 · 不可更改" : "击杀 · 游历 · 修炼 皆积历练";
         // v1.5.0：一转~五转每转 100 抽，到顶后历练停止累计——必须在界面上说清楚，
         // 否则玩家只会以为「打怪不给经验了」。
         if (atCap()) {
@@ -824,9 +837,10 @@ public class DaotuViewScreen extends Screen {
         g.drawString(font, left, panelLeft + 10, y,
                 hasOffer() || atCap() ? C_GOLD : C_DISABLED, true);
 
+        drawMainDaoButton(g, mouseX, mouseY);
+        drawAutoPromptToggle(g, mouseX, mouseY);
 
-
-        String right = "Esc 关闭";
+        String right = "M 关闭";
         g.drawString(font, right, panelRight - 10 - font.width(right), y, C_DIM, true);
 
         // 主修弹层画在最上层（盖住列表底部也认了，它本来就该挡住）
@@ -916,6 +930,16 @@ public class DaotuViewScreen extends Screen {
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (button == 0) {
+            if (mainOptions == null && mx >= panelRight - 65 && mx < panelRight - 4 && my >= titleY0 && my < titleY1) {
+                chroniclePage = !chroniclePage;
+                scroll = 0;
+                if (chroniclePage) {
+                    chronicleRows = List.of("正在读取……");
+                    PacketDistributor.sendToServer(new net.guzhenren.daotu.net.ChronicleRequestPayload());
+                }
+                layout();
+                return true;
+            }
             // 主修弹层开着时，它优先吃掉点击（否则会穿透到底下的候选行）
             if (mainOptions != null) {
                 for (int[] h : mainHit) {
@@ -936,6 +960,23 @@ public class DaotuViewScreen extends Screen {
                 closeMainPopup();
                 return true;
             }
+            // 页脚「主修」按钮：打开选择弹层
+            if (mx >= mainX0 && mx < mainX1 && my >= mainY0 && my < mainY1) {
+                openMainPopup();
+                Minecraft.getInstance().getSoundManager().play(
+                        SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                return true;
+            }
+            // 页脚开关：先翻本地（点了立刻有反馈），再交给服务端定夺
+            if (mx >= toggleX0 && mx < toggleX1 && my >= toggleY0 && my < toggleY1) {
+                autoPrompt = !autoPrompt;
+                // 先写客户端偏好（立刻生效、且重进游戏还记得），再同步给服务端
+                DaotuClientPrefs.setAutoPrompt(autoPrompt);
+                PacketDistributor.sendToServer(new DaotuSettingPayload(autoPrompt));
+                Minecraft.getInstance().getSoundManager().play(
+                        SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                return true;
+            }
             for (TrialHit hit : trialHit) {
                 if (mx >= hit.x0() && mx < hit.x1()
                         && my >= hit.y0() && my < hit.y1()) {
@@ -948,8 +989,7 @@ public class DaotuViewScreen extends Screen {
             }            // 候选行：点一下就提交，之后无法更改
             for (int[] h : offerHit) {
                 if (mx >= h[0] && mx < h[2] && my >= h[1] && my < h[3]) {
-                    var selected = offer.get(h[4]);
-                    PacketDistributor.sendToServer(new DaotuPickPayload(offerDraw, h[4], selected.key(), selected.amount(), selected.percent()));
+                    PacketDistributor.sendToServer(new DaotuPickPayload(offerDraw, h[4]));
                     return true;
                 }
             }
@@ -1153,7 +1193,7 @@ public class DaotuViewScreen extends Screen {
     private static String zhuanText(double z) {
         int n = (int) Math.round(z);
         return switch (n) {
-            case 1 -> "独立成长";
+            case 1 -> "一转";
             case 2 -> "二转";
             case 3 -> "三转";
             case 4 -> "四转";

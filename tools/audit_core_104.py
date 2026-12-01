@@ -1,6 +1,6 @@
-"""Static compatibility audit: core-linked daotu 1.8.5-10.4 against the base mod 10.4.
+"""Static compatibility audit: Daotu against 大爱仙尊（宗门更新）.
 
-Reads the exact 10.4 wrapper jar supplied by the user, extracts its nested
+Reads the exact 宗门更新 wrapper jar supplied by the user, extracts its nested
 guzhenren jar, and checks every base-mod symbol the variant source references.
 Never starts Minecraft.
 """
@@ -16,14 +16,16 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANT = ROOT / "variants" / "core-10.4"
-DEFAULT_BASE = Path(r"D:\daima\mcmod\蛊真人本体\guzhenrn蛊真人模组本体10.4.jar")
+VARIANT = ROOT
+DEFAULT_BASE = Path(r"D:\daima\mcmod\蛊真人本体\大爱仙尊-（宗门更新）.jar")
 DEFAULT_JDK = Path(r"C:\Users\ADMIN\.jdks\temurin-21")
 INNER_ENTRY = "META-INF/jarjar/guzhenren-0.1-neoforge-1.21.1.jar"
 
-# Pinned fingerprints of the audited 10.4 package.
-EXPECTED_OUTER_SHA256 = "2C6A1481BB1116AD85BB62DF56298FDADE3E2987AD7BD44604079439DAEBE9D2"
-EXPECTED_INNER_SHA256 = "B6D314D3810B8BC5FCFDBC4F588DB8721F0EFDFC14D27A0A06D88143A01FE2BC"
+# Target profile: 宗门更新. Update these fingerprints and INNER_ENTRY together
+# only after auditing the replacement wrapper and its embedded core. Entity
+# and class fingerprint assertions below also need review for a new version.
+EXPECTED_OUTER_SHA256 = "191B4821A9516A43C98D4A6EE26C03E5B0342CAA390CF8CE51FA64C5AB6A3266"
+EXPECTED_INNER_SHA256 = "005FE6FC4F89C8ECC9F51BC805D4868112B9472750F1E381067EE6ACC5714E72"
 
 EFFECT_IDS = [
     "shuidaozengfu",
@@ -108,9 +110,12 @@ def main() -> int:
 
     audit = Audit()
     outer_sha = sha256(base)
-    audit.check("base 10.4 outer sha256 pinned", outer_sha == EXPECTED_OUTER_SHA256, outer_sha)
+    audit.check("宗门更新 outer sha256 pinned", outer_sha == EXPECTED_OUTER_SHA256, outer_sha)
 
-    work = ROOT / "build" / "core-10.4"
+    if outer_sha != EXPECTED_OUTER_SHA256:
+        return 1
+
+    work = ROOT / "build" / "core-sect"
     work.mkdir(parents=True, exist_ok=True)
     core = work / "guzhenren-core.jar"
     with zipfile.ZipFile(base) as z:
@@ -119,6 +124,8 @@ def main() -> int:
         data = z.read(INNER_ENTRY)
     inner_sha = hashlib.sha256(data).hexdigest().upper()
     audit.check("nested guzhenren sha256 pinned", inner_sha == EXPECTED_INNER_SHA256, inner_sha)
+    if inner_sha != EXPECTED_INNER_SHA256:
+        return 1
     if not core.is_file() or sha256(core) != inner_sha:
         core.write_bytes(data)
 
@@ -173,8 +180,8 @@ def main() -> int:
     # ---- 3. Mixin targets and static members ----
     jj = javap(javap_exe, core, "net.guzhenren.procedures.JingJieBaoCunProcedure")
     audit.check(
-        "JingJieBaoCunProcedure.execute(Event, LevelAccessor, Entity) private static",
-        "private static void execute(net.neoforged.bus.api.Event, net.minecraft.world.level.LevelAccessor, net.minecraft.world.entity.Entity);" in jj,
+        "JingJieBaoCunProcedure.execute(Event, LevelAccessor, double, double, double, Entity) private static",
+        "private static void execute(net.neoforged.bus.api.Event, net.minecraft.world.level.LevelAccessor, double, double, double, net.minecraft.world.entity.Entity);" in jj,
     )
     uq = javap(javap_exe, core, "net.guzhenren.procedures.UikongqiaoquedingProcedure")
     audit.check(
@@ -200,15 +207,28 @@ def main() -> int:
         "entity guzhenren:jiang_shi_gu_xiu absent (not 9.8)",
         "entity.guzhenren.jiang_shi_gu_xiu" not in inner_lang,
     )
-    with zipfile.ZipFile(base) as z:
-        outer_names = set(z.namelist())
-    faction_present = any(n.startswith("com/guzhenrenlibrary/faction/FactionNpcManager") for n in outer_names)
-    audit.check("FactionNpcManager absent (not 10.20)", not faction_present)
-    audit.check("library layer present", "com/guzhenrenlibrary/GuzhenrenLibrary.class" in outer_names)
-    detected = "V98" if "entity.guzhenren.jiang_shi_gu_xiu" in inner_lang else (
-        "V1020" if faction_present else ("V104" if "entity.guzhenren.gu_xiu" in inner_lang else "UNKNOWN")
-    )
-    audit.check("DaotuCoreVersion.detect() would report 10.4", detected == "V104", detected)
+    sect_marker = "com/guzhenrenlibrary/faction/CampaignLedger.class"
+    audit.check("宗门更新 CampaignLedger marker present", sect_marker in names)
+    audit.check("library layer present", "com/guzhenrenlibrary/GuzhenrenLibrary.class" in names)
+    library_api = {
+        "faction.FactionData": (
+            "public static final net.neoforged.neoforge.registries.DeferredHolder<net.neoforged.neoforge.attachment.AttachmentType<?>, net.neoforged.neoforge.attachment.AttachmentType<com.guzhenrenlibrary.faction.FactionTerritory>> TERRITORY;",
+        ),
+        "faction.FactionTerritory": (
+            "public java.util.Map<java.lang.String, java.lang.Integer> playerMemberships(java.util.UUID);",
+        ),
+        "identity.FactionIdentityRules": (
+            "public static java.lang.String pickMainFaction(java.util.Map<java.lang.String, java.lang.Integer>);",
+        ),
+        "faction.FactionRegistry": (
+            "public static com.guzhenrenlibrary.faction.FactionDef byKey(java.lang.String);",
+        ),
+        "faction.FactionDef": ("public java.lang.String chineseName();",),
+    }
+    for name, members in library_api.items():
+        api = javap(javap_exe, base, f"com.guzhenrenlibrary.{name}")
+        missing = [member for member in members if member not in api]
+        audit.check(f"{name} APIs present", not missing, missing)
 
     report = {
         "base": str(base),
@@ -218,12 +238,11 @@ def main() -> int:
         "playerVariablesFields": len(fields),
         "referencedFields": len(dynamic),
         "coreClasses": sorted(core_classes),
-        "detected": detected,
         "checks": audit.checks,
         "pass": audit.fail_count() == 0,
     }
-    (ROOT / "build" / "audit-core-104.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n{'PASS' if report['pass'] else 'FAIL'}: {len(audit.checks) - audit.fail_count()}/{len(audit.checks)} checks; detected={detected}")
+    (ROOT / "build" / "audit-core-sect.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\n{'PASS' if report['pass'] else 'FAIL'}: {len(audit.checks) - audit.fail_count()}/{len(audit.checks)} checks")
     return 0 if report["pass"] else 1
 
 

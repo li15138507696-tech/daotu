@@ -14,7 +14,7 @@ public final class OptimizationRegression {
     private static boolean candidate;
     private static final String ROOT=ChronicleModels.STORAGE_ROOT;
     public static void main(String[] args) {
-        candidate=args[0].equals("candidate");attributes();draw();repository();
+        candidate=args[0].equals("candidate");attributes();draw();repository();chronicleModules();
         System.out.println("PASS: "+checks+" local fixture checks ("+args[0]+"); no server started");
     }
     private static ServerPlayer player() {
@@ -94,6 +94,39 @@ public final class OptimizationRegression {
         eq(30,p.nbt.getCompound(ROOT).getCompound("merit").getDouble("peak"),"clone root deep copied");
         replacement.nbt.getCompound(ROOT).putLong("revision",9);repo.copyForClone(p,replacement);
         eq(9,replacement.nbt.getCompound(ROOT).getLong("revision"),"clone retains newer revision");
+    }
+    private static void chronicleModules() {
+        UUID id=UUID.randomUUID();
+        ChronicleState s=new ChronicleState(id,1,0,1,new FactionJournal(Set.of(),"","",-1),
+            new MeritArchive(-1,-1,Set.of(),-1),new ReputationJournal(-1,-1,Set.of(),-1));
+        var faction=new FactionJournalModule();var merit=new MeritArchiveModule();var rep=new ReputationJournalModule();
+        CoreSnapshot base=new CoreSnapshot(id,1,1,true,"青云宗","弟子",9,-20);
+        var fd=faction.evaluate(base,s).orElseThrow();check(fd.entries().size()==1,"first faction observed");
+        var md=merit.evaluate(base,s).orElseThrow();check(md.entries().isEmpty(),"first merit baseline no entries");eq(9,md.nextState().merit().peakObserved(),"first merit peak");
+        var rd=rep.evaluate(base,s).orElseThrow();check(rd.entries().isEmpty(),"first reputation baseline no entries");eq(-20,rd.nextState().reputation().peakObserved(),"negative reputation baseline");
+        s=new ChronicleState(id,1,0,1,fd.nextState().faction(),md.nextState().merit(),rd.nextState().reputation());
+        CoreSnapshot rise=new CoreSnapshot(id,2,1,true,"青云宗","弟子",45,1200);
+        md=merit.evaluate(rise,s).orElseThrow();rd=rep.evaluate(rise,s).orElseThrow();
+        eq(2,md.entries().size(),"merit crosses two milestones");eq(2,rd.entries().size(),"reputation crosses two milestones");
+        s=new ChronicleState(id,1,0,1,s.faction(),md.nextState().merit(),rd.nextState().reputation());
+        CoreSnapshot fall=new CoreSnapshot(id,3,1,true,"青云宗","弟子",5,-100);
+        md=merit.evaluate(fall,s).orElseThrow();rd=rep.evaluate(fall,s).orElseThrow();
+        check(md.entries().isEmpty(),"merit spending adds no entry");eq(45,md.nextState().merit().peakObserved(),"merit peak retained");
+        check(rd.entries().isEmpty(),"reputation drop adds no entry");eq(1200,rd.nextState().reputation().peakObserved(),"reputation peak retained");
+        s=new ChronicleState(id,1,0,1,s.faction(),md.nextState().merit(),rd.nextState().reputation());
+        CoreSnapshot again=new CoreSnapshot(id,4,1,true,"青云宗","弟子",45,1200);
+        check(merit.evaluate(again,s).orElseThrow().entries().isEmpty(),"recovery below merit peak not repeated");
+        check(rep.evaluate(again,s).orElseThrow().entries().isEmpty(),"recovery below reputation peak not repeated");
+        Set<String> full=new HashSet<>();for(int i=0;i<128;i++)full.add("entry"+i);
+        s=new ChronicleState(id,1,0,1,new FactionJournal(full,"旧宗","旧身份",4),s.merit(),s.reputation());
+        fd=faction.evaluate(new CoreSnapshot(id,5,1,true,"新宗","新身份",0,0),s).orElseThrow();
+        eq(128,fd.nextState().faction().discoveredPairs().size(),"faction list limited to 128");check(fd.entries().isEmpty(),"full faction list adds no entry");
+        CoreSnapshot next=new CoreSnapshot(id,6,2,true,"新宗","新身份",75,6000);
+        fd=faction.evaluate(next,s).orElseThrow();md=merit.evaluate(next,s).orElseThrow();rd=rep.evaluate(next,s).orElseThrow();
+        eqObj(full,fd.nextState().faction().discoveredPairs(),"new life preserves faction entries");
+        eqObj(s.merit().unlockedEntries(),md.nextState().merit().unlockedEntries(),"new life preserves merit entries");
+        eqObj(s.reputation().unlockedEntries(),rd.nextState().reputation().unlockedEntries(),"new life preserves reputation entries");
+        check(md.entries().isEmpty() && rd.entries().isEmpty(),"new life creates baselines only");
     }
     private static void eq(double expected,double actual,String m){check(Double.compare(expected,actual)==0,m+" actual="+actual+" expected="+expected);}
     private static void eqObj(Object expected,Object actual,String m){check(Objects.equals(expected,actual),m);}

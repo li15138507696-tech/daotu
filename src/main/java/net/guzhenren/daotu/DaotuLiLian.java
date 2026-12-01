@@ -3,6 +3,8 @@ package net.guzhenren.daotu;
 import java.util.ArrayList;
 import java.util.List;
 
+import net.guzhenren.network.GuzhenrenModVariables;
+import net.guzhenren.network.GuzhenrenModVariables.PlayerVariables;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -164,6 +166,8 @@ public final class DaotuLiLian {
 
             // ---- 游历：算这一步走了多远 ----
             BlockPos pos = player.blockPosition();
+            DaotuTrialService.onJourneySecond(player, player.level().dimension().location().toString(),
+                    player.getX(), player.getY(), player.getZ(), player.tickCount, player.isAlive());
             boolean hasPos = DaotuData.getBoolean(player, KEY_HAS_POS, false);
             if (hasPos) {
                 double lx = DaotuData.getDouble(player, KEY_LAST_X, pos.getX());
@@ -230,6 +234,9 @@ public final class DaotuLiLian {
      */
     public static void award(ServerPlayer player, double combat, double travel,
                              double cultivate, String reason) {
+        if (!DaotuOpening.hasOpenedQiao(player)) {
+            return;
+        }
         double gain = combat + travel + cultivate;
         if (gain <= 0.0) {
             return;

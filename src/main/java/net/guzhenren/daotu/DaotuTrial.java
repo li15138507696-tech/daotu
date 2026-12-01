@@ -8,7 +8,8 @@ public final class DaotuTrial {
     public enum Type {
         COMBAT("combat", "百战试炼", "击杀敌对生物", 8),
         EXPLORATION("exploration", "行万里", "进入不同群系", 2),
-        MEDITATION("meditation", "静坐修炼", "潜行静止修炼", 180);
+        MEDITATION("meditation", "静坐修炼", "潜行静止修炼", 180),
+        JOURNEY("journey", "行路试炼", "有效移动 1000 格", 1000);
 
         private final String id;
         private final String label;
